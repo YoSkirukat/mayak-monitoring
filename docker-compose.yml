@@ -1,0 +1,30 @@
+services:
+  mayak:
+    build: .
+    container_name: mayak-panel
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /app/data
+      PANEL_HOST: 0.0.0.0
+      PANEL_PORT: 8787
+      AGENT_HOST: 127.0.0.1
+      AGENT_PORT: 8788
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET in .env}
+      AGENT_TOKEN: ${AGENT_TOKEN:?set AGENT_TOKEN in .env}
+      LOG_ROOTS: /logs
+      METRICS_INTERVAL_MS: ${METRICS_INTERVAL_MS:-5000}
+      RETENTION_DAYS: ${RETENTION_DAYS:-14}
+      TRUST_PROXY: "true"
+      COOKIE_SECURE: auto
+    volumes:
+      - mayak_data:/app/data
+      - /var/log:/logs:ro
+
+volumes:
+  mayak_data:
+

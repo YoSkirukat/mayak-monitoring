@@ -1,0 +1,71 @@
+name: Build and publish Mayak agent
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  agent-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Check installer syntax
+        run: bash -n deploy/install-agent.sh
+
+      - name: Build standalone agent archive
+        run: node scripts/build-agent-release.mjs
+
+      - name: Smoke-test agent from release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          SMOKE_DIR="$(mktemp -d)"
+          tar -xzf dist/mayak-agent.tar.gz -C "$SMOKE_DIR"
+          cd "$SMOKE_DIR"
+          AGENT_TOKEN=ci-smoke-token \
+          LOG_ROOTS=/tmp \
+          AGENT_HOST=127.0.0.1 \
+          AGENT_PORT=18788 \
+          DATA_DIR="$SMOKE_DIR/data" \
+          node server/start.js --mode=agent > "$SMOKE_DIR/agent.log" 2>&1 &
+          AGENT_PID=$!
+          trap 'kill "$AGENT_PID" 2>/dev/null || true' EXIT
+          INFO_FILE="$SMOKE_DIR/info.json"
+          for _ in $(seq 1 20); do
+            if curl -fsS -H "Authorization: Bearer ci-smoke-token" http://127.0.0.1:18788/v1/info > "$INFO_FILE"; then
+              break
+            fi
+            sleep 0.25
+          done
+          grep -q '"ok":true' "$INFO_FILE"
+          echo "Agent archive smoke test passed"
+
+      - name: Upload agent archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: mayak-agent-release
+          path: dist/mayak-agent.tar.gz
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes
+          gh release upload "$TAG" dist/mayak-agent.tar.gz dist/mayak-agent.tar.gz.sha256 --clobber
+          echo "Published release $TAG"
+

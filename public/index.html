@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f1efe9">
+  <meta name="description" content="Маяк — личная панель мониторинга серверов, сайтов и логов.">
+  <title>Маяк — мониторинг серверов</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div id="app">
+    <div class="boot-screen">
+      <div class="boot-logo" aria-hidden="true">М</div>
+      <p>Загружаем «Маяк»…</p>
+    </div>
+  </div>
+  <div id="portal"></div>
+  <div id="toasts" aria-live="polite" aria-atomic="false"></div>
+  <noscript>
+    <div class="noscript-view">
+      Для работы панели «Маяк» нужен включённый JavaScript.
+    </div>
+  </noscript>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

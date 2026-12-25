@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.dev
+data
+node_modules
+tests
+*.log
+*.pid
+*.sqlite
+*.sqlite-*
+Thumbs.db
+.DS_Store
+

@@ -1,0 +1,21 @@
+[Unit]
+Description=Mayak personal monitoring panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mayak
+Group=mayak
+WorkingDirectory=/opt/mayak
+EnvironmentFile=/opt/mayak/.env
+Environment=DATA_DIR=/var/lib/mayak
+StateDirectory=mayak
+ExecStart=/usr/bin/node /opt/mayak/server/start.js --mode=all
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

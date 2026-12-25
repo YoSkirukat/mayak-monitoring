@@ -1,0 +1,16 @@
+{
+  "name": "mayak-monitor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Маяк — личная панель мониторинга серверов, сайтов и логов",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server/start.js --mode=all",
+    "start:panel": "node server/start.js --mode=panel",
+    "start:agent": "node server/start.js --mode=agent",
+    "test": "node --test --test-concurrency=1 tests/unit.test.js tests/integration.test.js"
+  }
+}

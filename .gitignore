@@ -1,0 +1,17 @@
+node_modules/
+data/
+.env
+*.log
+*.pid
+.DS_Store
+Thumbs.db
+.probe
+netstat-probe.*
+pnpm-*.log
+.dev/
+unit-tests.*
+integration-tests.*
+verify-*.log
+dist/
+.wsl-test/
+Server-monitor-panel.zip
