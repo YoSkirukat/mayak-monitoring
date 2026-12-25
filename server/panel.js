@@ -15,6 +15,7 @@ import {
 import { listEvents } from './events.js';
 import { RANGES } from './ranges.js';
 import { isInside } from './logs.js';
+import { listAnomalies, listTopIps } from './log-anomalies.js';
 
 const COOKIE_NAME = 'mayak_session';
 
@@ -66,10 +67,11 @@ function logSourceRow(row) {
     path: row.path,
     kind: row.kind,
     createdAt: row.created_at,
+    monitorEnabled: row.monitor_enabled === 1,
   };
 }
 
-export function createPanel({ config, db, hub, metricsPoller, siteMonitor }) {
+export function createPanel({ config, db, hub, metricsPoller, siteMonitor, logScanner = null }) {
   const router = createRouter();
   const verifyPassword = makePasswordVerifier(config.adminUser, config.adminPassword);
   const loginFailures = new Map();
@@ -432,6 +434,23 @@ export function createPanel({ config, db, hub, metricsPoller, siteMonitor }) {
     }
   });
 
+  router.patch('/api/log-sources/:id/monitor', async (ctx) => {
+    const source = logSourceRowOrThrow(ctx, ctx.params.id);
+    if (source.kind !== 'file') {
+      throw new HttpError(400, 'Мониторинг аномалий доступен только для файловых источников');
+    }
+    const enabled = boolField((ctx.body || {}).enabled, 'enabled');
+    db.prepare('UPDATE log_sources SET monitor_enabled = ? WHERE id = ?').run(enabled, source.id);
+    hub.broadcast({ type: 'logs', sourceId: source.id });
+    const updated = listLogSources().find((item) => item.id === source.id) || null;
+    if (enabled && logScanner) {
+      setImmediate(() => {
+        logScanner.scanSourceById(source.id).catch((err) => console.warn('[Маяк:аномалии]', err));
+      });
+    }
+    return { source: updated };
+  });
+
   router.delete('/api/log-sources/:id', async (ctx) => {
     const row = logSourceRowOrThrow(ctx, ctx.params.id);
     db.prepare('DELETE FROM log_sources WHERE id = ?').run(row.id);
@@ -477,6 +496,30 @@ export function createPanel({ config, db, hub, metricsPoller, siteMonitor }) {
       config, query: { path: target || undefined }, timeoutMs: 15_000, maxBytes: 2_000_000,
     });
     return { ...data, server: { id: server.id, name: server.name, online: server.online === 1 } };
+  });
+
+  // -------------------------------------------------------------- anomalies
+  router.get('/api/anomalies', async (ctx) => {
+    const params = ctx.url.searchParams;
+    const sourceRaw = params.get('sourceId');
+    const serverRaw = params.get('serverId');
+    const range = params.get('range') || '24h';
+    const kind = params.get('kind') || '';
+    const severity = params.get('severity') || '';
+    const sourceId = sourceRaw ? intId(sourceRaw, 'Некорректный источник аномалий') : null;
+    const serverId = serverRaw ? intId(serverRaw, 'Некорректный сервер аномалий') : null;
+    const result = listAnomalies(db, {
+      range,
+      kind,
+      severity,
+      sourceId,
+      serverId,
+      q: params.get('q') || '',
+      limit: params.get('limit') || '50',
+      offset: params.get('offset') || '0',
+    });
+    result.topIps = listTopIps(db, { range, sourceId, serverId, limit: 20 });
+    return result;
   });
 
   // ------------------------------------------------------------------ system

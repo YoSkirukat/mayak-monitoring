@@ -11,6 +11,7 @@ import { createHub } from './hub.js';
 import { createMetricsPoller } from './monitoring.js';
 import { createSiteMonitor } from './site-monitor.js';
 import { createPanel } from './panel.js';
+import { createLogAnomalyScanner } from './log-anomalies.js';
 
 function parseArgs(argv) {
   let mode = 'all';
@@ -67,6 +68,7 @@ export async function createRuntime({ mode = 'all', config = null, logger = cons
   let pruneTimer = null;
   let agentServer = null;
   let panelServer = null;
+  let logScanner = null;
   let panelUrl = null;
   let agentUrl = null;
 
@@ -104,7 +106,8 @@ export async function createRuntime({ mode = 'all', config = null, logger = cons
 
     metricsPoller = createMetricsPoller({ db, config, hub, logger });
     siteMonitor = createSiteMonitor({ db, config, hub, logger });
-    const panel = createPanel({ config, db, hub, metricsPoller, siteMonitor });
+    logScanner = createLogAnomalyScanner({ config, db, hub, logger });
+    const panel = createPanel({ config, db, hub, metricsPoller, siteMonitor, logScanner });
     panelServer = http.createServer(panel.handler);
     panelServer.requestTimeout = 60_000;
     panelServer.headersTimeout = 20_000;
@@ -114,6 +117,7 @@ export async function createRuntime({ mode = 'all', config = null, logger = cons
 
     metricsPoller.start();
     siteMonitor.start();
+    logScanner.start();
     pruneDatabase(db, config);
     pruneTimer = setInterval(() => {
       try { pruneDatabase(db, config); } catch (err) { logger.error('[Маяк] Очистка истории:', err); }
@@ -125,16 +129,18 @@ export async function createRuntime({ mode = 'all', config = null, logger = cons
       pruneTimer = null;
       try { metricsPoller?.stop(); } catch { /* noop */ }
       try { siteMonitor?.stop(); } catch { /* noop */ }
+      try { logScanner?.stop(); } catch { /* noop */ }
       try { hub?.stop(); } catch { /* noop */ }
       await Promise.allSettled([closeServer(panelServer), closeServer(agentServer)]);
       try { db?.close(); } catch { /* noop */ }
     };
     return {
       mode, config, db, hub, metricsPoller, siteMonitor,
-      panelServer, agentServer, panelUrl, agentUrl, logAccess, stop,
+      panelServer, agentServer, panelUrl, agentUrl, logAccess, logScanner, stop,
     };
   } catch (err) {
     try { hub?.stop(); } catch { /* noop */ }
+    try { logScanner?.stop(); } catch { /* noop */ }
     await Promise.allSettled([closeServer(panelServer), closeServer(agentServer)]);
     try { db?.close(); } catch { /* noop */ }
     throw err;

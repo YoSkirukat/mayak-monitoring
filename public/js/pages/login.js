@@ -45,7 +45,7 @@ export async function renderLogin(root, ctx) {
     h('div', { class: 'login-glow login-glow-one' }),
     h('div', { class: 'login-glow login-glow-two' }),
     h('section', { class: 'login-card' },
-      h('div', { class: 'login-brand' }, brandMark(54), h('div', {}, h('strong', 'Маяк'), h('span', 'monitoring'))),
+      h('div', { class: 'login-brand' }, brandMark(54), h('div', {}, h('strong', 'Маяк'), h('span', 'мониторинг'))),
       h('div', { class: 'login-heading' },
         h('div', { class: 'eyebrow' }, 'Личная панель'),
         h('h1', 'С возвращением'),

@@ -102,7 +102,7 @@ export function applySecurityHeaders(res, { isHtml = false } = {}) {
   res.setHeader(
     'content-security-policy',
     isHtml
-      ? "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; form-action 'self'"
+      ? "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; img-src 'self' data: https://flagcdn.com; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; form-action 'self'"
       : "default-src 'none'; frame-ancestors 'none'",
   );
 }
@@ -149,4 +149,3 @@ export function createRouter() {
     },
   };
 }
-

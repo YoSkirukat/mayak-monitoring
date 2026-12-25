@@ -73,7 +73,55 @@ CREATE TABLE IF NOT EXISTS log_sources (
   path TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('file', 'dir')),
   created_at INTEGER NOT NULL,
+  monitor_enabled INTEGER NOT NULL DEFAULT 0,
   UNIQUE (server_id, path)
+);
+
+CREATE TABLE IF NOT EXISTS log_anomalies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id INTEGER REFERENCES log_sources(id) ON DELETE SET NULL,
+  server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
+  source_name TEXT NOT NULL,
+  server_name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  severity TEXT NOT NULL CHECK (severity IN ('warning', 'critical')),
+  ip TEXT NOT NULL DEFAULT '',
+  method TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL DEFAULT '',
+  bucket_start INTEGER NOT NULL,
+  bucket_end INTEGER NOT NULL,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  details TEXT NOT NULL DEFAULT '{}',
+  dedup_key TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_log_anomalies_last_seen ON log_anomalies(last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_log_anomalies_source_last ON log_anomalies(source_id, last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_log_anomalies_kind_last ON log_anomalies(kind, last_seen DESC);
+
+CREATE TABLE IF NOT EXISTS log_ip_counts (
+  source_id INTEGER NOT NULL REFERENCES log_sources(id) ON DELETE CASCADE,
+  server_id INTEGER REFERENCES servers(id) ON DELETE SET NULL,
+  bucket_start INTEGER NOT NULL,
+  ip TEXT NOT NULL,
+  requests INTEGER NOT NULL DEFAULT 0,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  PRIMARY KEY (source_id, bucket_start, ip)
+);
+CREATE INDEX IF NOT EXISTS idx_log_ip_counts_bucket ON log_ip_counts(bucket_start);
+CREATE INDEX IF NOT EXISTS idx_log_ip_counts_ip ON log_ip_counts(ip);
+
+CREATE TABLE IF NOT EXISTS geoip_cache (
+  ip TEXT PRIMARY KEY,
+  country_code TEXT,
+  checked_at INTEGER NOT NULL,
+  failed INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -102,6 +150,11 @@ export function openDatabase(config) {
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
+  // Миграция существующих баз: в старых log_sources ещё нет переключателя мониторинга.
+  const logSourceColumns = db.prepare('PRAGMA table_info(log_sources)').all();
+  if (!logSourceColumns.some((column) => column.name === 'monitor_enabled')) {
+    db.exec('ALTER TABLE log_sources ADD COLUMN monitor_enabled INTEGER NOT NULL DEFAULT 0');
+  }
   return db;
 }
 
@@ -132,7 +185,10 @@ export function pruneDatabase(db, config) {
   db.prepare('DELETE FROM samples WHERE ts < ?').run(sampleCutoff);
   db.prepare('DELETE FROM site_checks WHERE ts < ?').run(checkCutoff);
   db.prepare('DELETE FROM events WHERE ts < ?').run(eventCutoff);
+  const anomalyCutoff = now - (config.anomalyRetentionDays || 30) * 86_400_000;
+  db.prepare('DELETE FROM log_anomalies WHERE last_seen < ?').run(anomalyCutoff);
+  db.prepare('DELETE FROM log_ip_counts WHERE bucket_start < ?').run(anomalyCutoff);
+  db.prepare('DELETE FROM geoip_cache WHERE checked_at < ?').run(now - 180 * 86_400_000);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
   db.prepare('DELETE FROM domain_cache WHERE checked_at < ?').run(now - 45 * 86_400_000);
 }
-

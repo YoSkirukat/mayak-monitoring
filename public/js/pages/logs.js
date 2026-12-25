@@ -336,6 +336,7 @@ export async function renderLogs(ctx) {
   let sourcesTimer = null;
   let historyDelay = null;
   let programmaticScroll = false;
+  const monitorBusy = new Set();
   let refs = {};
 
   root.append(loader('Открываем источники логов…'));
@@ -349,7 +350,10 @@ export async function renderLogs(ctx) {
       eyebrow: 'Диагностика',
       title: 'Анализ логов',
       subtitle: 'Добавляйте файлы и папки на серверах и смотрите их прямо из панели — без SSH.',
-      actions: button('Добавить источник', { variant: 'primary', iconName: 'plus', onClick: addSource }),
+      actions: [
+        button('Журнал аномалий', { variant: 'secondary', iconName: 'activity', onClick: () => ctx.navigate('/anomalies') }),
+        button('Добавить источник', { variant: 'primary', iconName: 'plus', onClick: addSource }),
+      ],
     }),
     h('div', { class: 'logs-layout' }, sourcesHost, viewerHost),
   );
@@ -362,7 +366,7 @@ export async function renderLogs(ctx) {
     const created = await openAddSourceModal();
     if (!created || destroyed) return;
     await reloadSources(true);
-    selectSource(created.id, { force: true });
+    if (!selectedId && !destroyed) renderViewer();
   }
 
   async function removeSource(source) {
@@ -378,11 +382,29 @@ export async function renderLogs(ctx) {
       const deletingSelected = source.id === selectedId;
       await reloadSources(true);
       if (deletingSelected) {
-        if (sources[0]) selectSource(sources[0].id, { force: true });
-        else { selectedId = null; selectedSource = null; renderSources(); renderViewer(); }
+        selectSource(null, { force: true });
       }
     } catch (err) {
       toast(err.message || 'Не удалось удалить источник', 'error');
+    }
+  }
+
+  async function toggleMonitor(source) {
+    if (monitorBusy.has(source.id)) return;
+    monitorBusy.add(source.id);
+    const next = !source.monitorEnabled;
+    renderSources();
+    try {
+      const res = await api(`/api/log-sources/${source.id}/monitor`, { method: 'PATCH', body: { enabled: next } });
+      const index = sources.findIndex((item) => item.id === source.id);
+      if (index >= 0 && res.source) sources[index] = res.source;
+      if (selectedSource && selectedSource.id === source.id && res.source) selectedSource = res.source;
+      toast(next ? 'Мониторинг аномалий включён' : 'Мониторинг аномалий выключен', 'success');
+    } catch (err) {
+      toast(err?.message || 'Не удалось изменить мониторинг', 'error');
+    } finally {
+      monitorBusy.delete(source.id);
+      if (!destroyed) renderSources();
     }
   }
 
@@ -399,22 +421,44 @@ export async function renderLogs(ctx) {
         h('p', null, 'Добавьте путь к файлу или папке на сервере.'),
       );
     } else {
-      body = h('div', { class: 'logs-sources-list' }, ...sources.map((source) => h('div', {
-        class: `log-source ${source.id === selectedId ? 'is-selected' : ''}`,
-      },
-      h('button', { type: 'button', class: 'log-source-main', title: source.path, on: { click: () => selectSource(source.id) } },
-        h('span', { class: 'log-source-icon' }, icon(source.kind === 'dir' ? 'folder' : 'fileText', 18)),
-        h('span', { class: 'log-source-copy' },
-          h('strong', null, source.name),
-          h('span', { class: 'log-source-meta' },
-            h('span', { class: `status-dot status-dot-${source.serverOnline === false ? 'danger' : 'ok'}` }),
-            `${source.serverName || 'сервер'} · ${source.kind === 'dir' ? 'папка' : 'файл'}`,
+      body = h('div', { class: 'logs-sources-list' }, ...sources.map((source) => {
+        const monitorOn = !!source.monitorEnabled;
+        const busy = monitorBusy.has(source.id);
+        return h('div', {
+          class: `log-source ${source.id === selectedId ? 'is-selected' : ''}`,
+        },
+        h('div', { class: 'log-source-top' },
+          h('button', { type: 'button', class: 'log-source-main', title: source.path, on: { click: () => selectSource(source.id) } },
+            h('span', { class: 'log-source-icon' }, icon(source.kind === 'dir' ? 'folder' : 'fileText', 18)),
+            h('span', { class: 'log-source-copy' },
+              h('strong', null, source.name),
+              h('span', { class: 'log-source-meta' },
+                h('span', { class: `status-dot status-dot-${source.serverOnline === false ? 'danger' : 'ok'}` }),
+                `${source.serverName || 'сервер'} · ${source.kind === 'dir' ? 'папка' : 'файл'}`,
+              ),
+              h('span', { class: 'log-source-path' }, source.path),
+            ),
           ),
-          h('span', { class: 'log-source-path' }, source.path),
+          iconButton('trash', 'Удалить источник', (event) => { event.stopPropagation(); removeSource(source); }, { tone: 'danger', className: 'log-source-delete' }),
         ),
-      ),
-      iconButton('trash', 'Удалить источник', (event) => { event.stopPropagation(); removeSource(source); }, { tone: 'danger', className: 'log-source-delete' }),
-      )));
+        source.kind === 'file'
+          ? h('div', { class: 'log-source-monitor' },
+            h('button', {
+              type: 'button', role: 'switch',
+              class: `monitor-switch ${monitorOn ? 'is-on' : ''}`,
+              'aria-checked': monitorOn ? 'true' : 'false',
+              title: monitorOn ? 'Выключить мониторинг аномалий' : 'Включить мониторинг аномалий',
+              disabled: busy,
+              on: { click: () => toggleMonitor(source) },
+            },
+            h('span', { class: 'monitor-track', 'aria-hidden': 'true' }, h('span', { class: 'monitor-knob' })),
+            h('span', { class: 'monitor-label' }, busy ? 'Аномалии…' : 'Аномалии'),
+            ),
+            h('span', { class: `monitor-state ${monitorOn ? 'is-on' : ''}` }, monitorOn ? 'вкл' : 'выкл'),
+          )
+          : h('div', { class: 'log-source-monitor is-disabled' }, 'Мониторинг — только для файлов'),
+        );
+      }));
     }
     sourcesHost.replaceChildren(h('aside', { class: 'logs-sources-card' }, head, body));
   }
@@ -454,7 +498,6 @@ export async function renderLogs(ctx) {
     stopRefreshTimer();
     renderSources();
     if (!selectedSource) { renderViewer(); return; }
-    try { localStorage.setItem('mayak:logSource', String(id)); } catch { /* noop */ }
     if (selectedSource.kind === 'dir') {
       currentDir = selectedSource.path;
       renderViewer();
@@ -522,10 +565,14 @@ export async function renderLogs(ctx) {
     stopRefreshTimer();
     refs = {};
     if (!selectedSource) {
+      const hasSources = sources.length > 0;
       viewerHost.replaceChildren(h('section', { class: 'logs-viewer-card logs-viewer-empty' },
         emptyState({
-          iconName: 'terminal', title: 'Начните с источника логов',
-          text: 'Укажите путь к лог-файлу или папке на своём сервере. Панель попросит агент прочитать файл и покажет последние строки.',
+          iconName: hasSources ? 'fileText' : 'terminal',
+          title: hasSources ? 'Выберите лог в списке слева' : 'Начните с источника логов',
+          text: hasSources
+            ? 'Логи не открываются автоматически — нажмите на нужный файл или папку, чтобы посмотреть содержимое.'
+            : 'Укажите путь к лог-файлу или папке на своём сервере. Панель попросит агент прочитать файл и покажет последние строки.',
           action: button('Добавить источник', { variant: 'primary', iconName: 'plus', onClick: addSource }),
         }),
       ));
@@ -810,18 +857,14 @@ export async function renderLogs(ctx) {
       sourcesTimer = null;
       await reloadSources(true);
       if (selectedId && !selectedSource) {
-        if (sources[0]) selectSource(sources[0].id, { force: true });
-        else { selectedId = null; selectedSource = null; renderSources(); renderViewer(); }
+        selectSource(null, { force: true });
       }
     }, 350);
   }
 
   renderSources();
   root.replaceChildren(page);
-  const savedId = Number((() => { try { return localStorage.getItem('mayak:logSource'); } catch { return null; } })());
-  const initialSource = sources.find((s) => s.id === savedId) || sources[0] || null;
-  if (initialSource) selectSource(initialSource.id, { force: true });
-  else renderViewer();
+  renderViewer();
 
   ctx.subscribe((message) => {
     if (!message) return;

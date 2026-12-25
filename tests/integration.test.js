@@ -20,6 +20,8 @@ test('Маяк: вход, метрики, сайты, логи и удалённ
   fs.mkdirSync(path.join(logDir, 'nested'), { recursive: true });
   const logFile = path.join(logDir, 'app.log');
   fs.writeFileSync(logFile, 'INFO start\nWARN slow request\nERROR boom\n', 'utf8');
+  const archivedLog = path.join(logDir, 'app.log.1.gz');
+  fs.writeFileSync(archivedLog, 'not a real archive', 'utf8');
   const innerFile = path.join(logDir, 'nested', 'inner.log');
   fs.writeFileSync(innerFile, 'INFO inner line\n', 'utf8');
   const outsideFile = path.join(baseDir, 'secret.txt');
@@ -36,6 +38,7 @@ test('Маяк: вход, метрики, сайты, логи и удалённ
       ADMIN_USER: 'admin', ADMIN_PASSWORD: PASSWORD,
       APP_SECRET: 'integration-test-app-secret-0123456789', AGENT_TOKEN: TOKEN,
       METRICS_INTERVAL_MS: '2000', SITE_TIMEOUT_MS: '3000', SITE_TICK_MS: '1000', DOMAIN_TIMEOUT_MS: '1000',
+      LOG_ANOMALY_INTERVAL_MS: '60000',
       MAYAK_GITHUB_REPO: 'acme/mayak-test', MAYAK_GITHUB_BRANCH: 'main',
     },
   });
@@ -160,6 +163,9 @@ test('Маяк: вход, метрики, сайты, логи и удалённ
     assert.equal(path.resolve(browseRoot.data.path), fs.realpathSync.native(logDir));
     assert.ok(browseRoot.data.entries.some((e) => e.name === 'app.log'));
     assert.ok(browseRoot.data.entries.some((e) => e.kind === 'dir' && e.name === 'nested'));
+    assert.equal(browseRoot.data.entries.some((e) => e.name === 'app.log.1.gz'), false);
+    const archiveBrowse = await apiCall(base, cookie, `/api/servers/${localId}/logs/browse?path=${encodeURIComponent(archivedLog)}`);
+    assert.equal(archiveBrowse.status, 400);
 
     const fileSourceRes = await apiCall(base, cookie, '/api/log-sources', {
       method: 'POST', body: { serverId: localId, path: logFile },
@@ -167,12 +173,69 @@ test('Маяк: вход, метрики, сайты, логи и удалённ
     assert.equal(fileSourceRes.status, 200);
     const fileSource = fileSourceRes.data.source;
     assert.equal(fileSource.kind, 'file');
+    assert.equal(fileSource.monitorEnabled, false);
     assert.equal(path.resolve(fileSource.path), fs.realpathSync.native(logFile));
 
     const fileContent = await apiCall(base, cookie, `/api/log-sources/${fileSource.id}/content?lines=50`);
     assert.equal(fileContent.status, 200);
     assert.deepEqual(fileContent.data.lines, ['INFO start', 'WARN slow request', 'ERROR boom']);
     assert.equal(fileContent.data.truncated, false);
+    const archiveSource = await apiCall(base, cookie, '/api/log-sources', {
+      method: 'POST', body: { serverId: localId, path: archivedLog },
+    });
+    assert.equal(archiveSource.status, 400);
+
+    // --- мониторинг аномалий по переключателю источника ---
+    const accessLog = path.join(logDir, 'access.log');
+    const accessDate = new Date(Date.now() - 60_000);
+    const accessMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const accessStamp = `${String(accessDate.getUTCDate()).padStart(2, '0')}/${accessMonths[accessDate.getUTCMonth()]}/${accessDate.getUTCFullYear()}`
+      + `:${String(accessDate.getUTCHours()).padStart(2, '0')}:${String(accessDate.getUTCMinutes()).padStart(2, '0')}:${String(accessDate.getUTCSeconds()).padStart(2, '0')} +0000`;
+    fs.writeFileSync(accessLog, Array.from({ length: 15 }, (_, i) =>
+      `203.0.113.77 - - [${accessStamp}] "GET /missing/page-${String.fromCharCode(97 + i)} HTTP/1.1" 404 153 "-" "Mozilla/5.0"`).join('\n') + '\n', 'utf8');
+    const accessSourceRes = await apiCall(base, cookie, '/api/log-sources', {
+      method: 'POST', body: { serverId: localId, path: accessLog, name: 'Access test' },
+    });
+    assert.equal(accessSourceRes.status, 200);
+    const accessSource = accessSourceRes.data.source;
+    assert.equal(accessSource.monitorEnabled, false);
+
+    const accessEnabled = await apiCall(base, cookie, `/api/log-sources/${accessSource.id}/monitor`, {
+      method: 'PATCH', body: { enabled: true },
+    });
+    assert.equal(accessEnabled.status, 200);
+    assert.equal(accessEnabled.data.source.monitorEnabled, true);
+    await runtime.logScanner.scanNow();
+    const anomaliesRes = await apiCall(base, cookie, `/api/anomalies?range=24h&sourceId=${accessSource.id}&kind=not_found_scan`);
+    assert.equal(anomaliesRes.status, 200);
+    const notFoundAnomaly = anomaliesRes.data.anomalies.find((a) => a.kind === 'not_found_scan');
+    assert.ok(notFoundAnomaly);
+    assert.equal(notFoundAnomaly.ip, '203.0.113.77');
+    assert.equal(notFoundAnomaly.count, 15);
+    assert.equal(notFoundAnomaly.sourceName, 'Access test');
+    assert.equal(notFoundAnomaly.details.notFound, 15);
+    assert.ok(anomaliesRes.data.summary.monitoredSources >= 1);
+    assert.equal(anomaliesRes.data.topIps[0].ip, '203.0.113.77');
+    assert.equal(anomaliesRes.data.topIps[0].requests, 15);
+    const repeatedScan = await apiCall(base, cookie, `/api/anomalies?range=24h&sourceId=${accessSource.id}&kind=not_found_scan`);
+    await runtime.logScanner.scanNow();
+    const repeatedAfterScan = await apiCall(base, cookie, `/api/anomalies?range=24h&sourceId=${accessSource.id}&kind=not_found_scan`);
+    assert.equal(repeatedAfterScan.data.anomalies.length, repeatedScan.data.anomalies.length);
+    assert.equal(repeatedAfterScan.data.topIps[0].requests, 15);
+
+    const onlyCritical = await apiCall(base, cookie, '/api/anomalies?range=24h&severity=critical');
+    assert.equal(onlyCritical.status, 200);
+    assert.ok(onlyCritical.data.anomalies.every((a) => a.severity === 'critical'));
+    const badSeverity = await apiCall(base, cookie, '/api/anomalies?severity=unknown');
+    assert.equal(badSeverity.status, 400);
+
+    const accessDisabled = await apiCall(base, cookie, `/api/log-sources/${accessSource.id}/monitor`, {
+      method: 'PATCH', body: { enabled: false },
+    });
+    assert.equal(accessDisabled.status, 200);
+    assert.equal(accessDisabled.data.source.monitorEnabled, false);
+    const skippedScan = await runtime.logScanner.scanSourceById(accessSource.id);
+    assert.equal(skippedScan.findings, 0);
 
     const dirSourceRes = await apiCall(base, cookie, '/api/log-sources', {
       method: 'POST', body: { serverId: localId, path: logDir, name: 'Папка логов' },
@@ -180,6 +243,10 @@ test('Маяк: вход, метрики, сайты, логи и удалённ
     assert.equal(dirSourceRes.status, 200);
     const dirSource = dirSourceRes.data.source;
     assert.equal(dirSource.kind, 'dir');
+    const dirMonitor = await apiCall(base, cookie, `/api/log-sources/${dirSource.id}/monitor`, {
+      method: 'PATCH', body: { enabled: true },
+    });
+    assert.equal(dirMonitor.status, 400);
 
     const entries = await apiCall(base, cookie, `/api/log-sources/${dirSource.id}/entries`);
     assert.equal(entries.status, 200);

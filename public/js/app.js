@@ -6,6 +6,7 @@ import { renderServers } from './pages/servers.js';
 import { renderServerDetail } from './pages/server-detail.js';
 import { renderSites } from './pages/sites.js';
 import { renderLogs } from './pages/logs.js';
+import { renderAnomalies } from './pages/anomalies.js';
 import { renderSettings } from './pages/settings.js';
 
 const app = document.getElementById('app');
@@ -15,8 +16,6 @@ const state = {
   sseStatus: 'connecting',
   listeners: new Set(),
   shellMounted: false,
-  liveBadge: null,
-  liveBadgeText: null,
 };
 let navigationSeq = 0;
 let currentCleanup = null;
@@ -28,6 +27,7 @@ const NAV_ITEMS = [
   { href: '/servers', label: 'Серверы', icon: 'server', mobileLabel: 'Серверы' },
   { href: '/sites', label: 'Сайты', icon: 'globe', mobileLabel: 'Сайты' },
   { href: '/logs', label: 'Анализ логов', icon: 'fileText', mobileLabel: 'Логи' },
+  { href: '/anomalies', label: 'Аномалии в логах', icon: 'activity', mobileLabel: 'Аномалии в логах' },
   { href: '/settings', label: 'Настройки', icon: 'settings', mobileLabel: 'Настройки' },
 ];
 
@@ -37,6 +37,7 @@ const ROUTES = [
   { regex: /^\/servers\/(\d+)$/, render: (ctx, match) => renderServerDetail(ctx, { id: Number(match[1]) }) },
   { regex: /^\/sites$/, render: (ctx) => renderSites(ctx) },
   { regex: /^\/logs$/, render: (ctx) => renderLogs(ctx) },
+  { regex: /^\/anomalies$/, render: (ctx) => renderAnomalies(ctx) },
   { regex: /^\/settings$/, render: (ctx) => renderSettings(ctx) },
 ];
 
@@ -51,17 +52,6 @@ function navigate(to, { replace = false } = {}) {
 
 function setSseStatus(status) {
   state.sseStatus = status;
-  if (!state.liveBadge) return;
-  state.liveBadge.classList.remove('is-live', 'is-reconnecting');
-  if (status === 'open') {
-    state.liveBadge.classList.add('is-live');
-    state.liveBadgeText.textContent = 'В эфире';
-  } else if (status === 'reconnecting') {
-    state.liveBadge.classList.add('is-reconnecting');
-    state.liveBadgeText.textContent = 'Переподключение';
-  } else {
-    state.liveBadgeText.textContent = 'Подключение…';
-  }
 }
 
 function closeEventSource() {
@@ -93,7 +83,7 @@ function buildSidebar() {
   return h('aside', { class: 'sidebar' },
     h('a', { href: '/', class: 'brand', 'aria-label': 'Маяк — на обзор' },
       brandMark(42),
-      h('div', { class: 'brand-text' }, h('strong', 'Маяк'), h('span', 'monitoring')),
+      h('div', { class: 'brand-text' }, h('strong', 'Маяк'), h('span', 'мониторинг')),
     ),
     h('div', { class: 'sidebar-label' }, 'Наблюдение'),
     h('nav', { class: 'side-nav', 'aria-label': 'Основная навигация' },
@@ -129,21 +119,9 @@ function buildBottomNav() {
 
 function mountShell() {
   state.shellMounted = true;
-  state.liveBadge = h('div', { class: 'live-badge' }, h('span', { class: 'live-dot' }), h('span', null, 'Подключение…'));
-  state.liveBadgeText = state.liveBadge.lastChild;
   outlet = h('div', { id: 'page-outlet', class: 'page-outlet' });
-  const topbar = h('header', { class: 'topbar' },
-    h('div', { class: 'topbar-mobile-brand' },
-      h('a', { href: '/', class: 'brand brand-compact' }, brandMark(34), h('strong', 'Маяк')),
-    ),
-    h('div', { class: 'topbar-caption' }, h('span', { class: 'topbar-caption-dot' }), 'Личный центр наблюдения'),
-    h('div', { class: 'topbar-actions' }, state.liveBadge,
-      h('a', { href: '/settings', class: 'topbar-settings', title: 'Настройки', 'aria-label': 'Настройки' }, icon('settings', 19)),
-    ),
-  );
-  const main = h('div', { class: 'app-main' }, topbar, outlet);
+  const main = h('div', { class: 'app-main' }, outlet);
   app.replaceChildren(h('div', { class: 'app-shell' }, buildSidebar(), main, buildBottomNav()));
-  setSseStatus(state.sseStatus);
   updateActiveNav();
 }
 

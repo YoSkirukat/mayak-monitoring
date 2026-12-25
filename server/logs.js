@@ -3,6 +3,12 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from './errors.js';
 
+const ARCHIVE_NAME_RE = /\.(?:gz|gzip|bz2|bzip2|xz|lzma|lz4|zst|zip|rar|7z|tar|tgz|tbz2?|txz|taz)$/i;
+
+export function isArchivedLogName(name) {
+  return ARCHIVE_NAME_RE.test(String(name || ''));
+}
+
 function comparable(p) {
   const resolved = path.resolve(p);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -87,6 +93,9 @@ export function createLogAccess(config) {
     try { st = await fsp.stat(real); } catch (err) { throw await fsError(err); }
     const kind = st.isDirectory() ? 'dir' : st.isFile() ? 'file' : null;
     if (!kind) throw new HttpError(400, 'Поддерживаются только обычные файлы и каталоги');
+    if (kind === 'file' && isArchivedLogName(path.basename(real))) {
+      throw new HttpError(400, 'Архивные логи не поддерживаются');
+    }
     return {
       name: path.basename(real) || real,
       path: real,
@@ -128,6 +137,7 @@ export function createLogAccess(config) {
     let dir = target;
     let selected = null;
     if (st.isFile()) {
+      if (isArchivedLogName(path.basename(target))) throw new HttpError(400, 'Архивные логи не поддерживаются');
       selected = target;
       dir = path.dirname(target);
     } else if (!st.isDirectory()) {
@@ -152,6 +162,7 @@ export function createLogAccess(config) {
       try { est = await fsp.stat(real); } catch { continue; }
       let kind = est.isDirectory() ? 'dir' : est.isFile() ? 'file' : null;
       if (!kind) continue;
+      if (kind === 'file' && isArchivedLogName(dirent.name)) continue;
       entries.push({
         name: dirent.name,
         path: real,
